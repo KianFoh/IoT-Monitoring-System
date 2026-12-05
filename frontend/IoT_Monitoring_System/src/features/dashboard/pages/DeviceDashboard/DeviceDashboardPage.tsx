@@ -79,7 +79,9 @@ export function DeviceDashboardPage() {
         panel.getters.getFieldType(field) === "number" &&
         panel.getters.getFieldMetric(field) === "ratio"
       ) {
-        return 0;
+        // Ratio values are event-like. A missing value in the current live payload
+        // must stay missing; the chart layer plots it at zero and marks its tooltip.
+        return undefined;
       }
       return panel.getters.getFieldRawValue(field);
     },

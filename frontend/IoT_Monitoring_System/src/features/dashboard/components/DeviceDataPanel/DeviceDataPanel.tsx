@@ -303,9 +303,6 @@ export function DeviceDataPanel<T extends string>({
     const fieldType = getFieldType(field);
     const fieldMetric = getFieldMetric?.(field);
     const value = filterMode === "raw" ? getFieldRawValue(field) : filteredLatestValues[field];
-    if (fieldType === "number" && fieldMetric === "ratio" && (value === null || value === undefined)) {
-      return 0;
-    }
     if (
       fieldMetric !== "count" &&
       (fieldType === "text" || fieldType === "boolean") &&
@@ -470,6 +467,13 @@ export function DeviceDataPanel<T extends string>({
   const renderFieldValue = (field: string) => {
     const fieldType = getFieldType(field);
     const fieldMetric = getFieldMetric?.(field);
+    if (fieldType === "number" && fieldMetric === "ratio") {
+      const value = filterMode === "raw" ? getFieldRawValue(field) : filteredLatestValues[field];
+      const isMissing = filterMode === "raw"
+        ? value === null || value === undefined
+        : filteredLatestValues[`${field}__missing`] === true;
+      if (isMissing) return "No data";
+    }
     if (fieldType === "list") {
       const rawValue = getDisplayRawValue(field);
       const unit = getFieldUnit(field);

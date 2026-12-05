@@ -180,6 +180,51 @@ const buildZeroFilledList = (knownKeys: string[], value: unknown): Record<string
 
 const floorToSecond = (value: number) => Math.floor(value / 1000) * 1000;
 
+const floorToGranularity = (value: number, granularity: LineGranularity) => {
+  const date = new Date(value);
+  switch (granularity) {
+    case "sec":
+      date.setMilliseconds(0);
+      break;
+    case "minute":
+      date.setSeconds(0, 0);
+      break;
+    case "hour":
+      date.setMinutes(0, 0, 0);
+      break;
+    case "day":
+      date.setHours(0, 0, 0, 0);
+      break;
+    case "week":
+      date.setDate(date.getDate() - date.getDay());
+      date.setHours(0, 0, 0, 0);
+      break;
+    case "month":
+      date.setDate(1);
+      date.setHours(0, 0, 0, 0);
+      break;
+    case "year":
+      date.setMonth(0, 1);
+      date.setHours(0, 0, 0, 0);
+      break;
+  }
+  return date.getTime();
+};
+
+const advanceGranularity = (value: number, granularity: LineGranularity) => {
+  const date = new Date(value);
+  switch (granularity) {
+    case "sec": date.setSeconds(date.getSeconds() + 1); break;
+    case "minute": date.setMinutes(date.getMinutes() + 1); break;
+    case "hour": date.setHours(date.getHours() + 1); break;
+    case "day": date.setDate(date.getDate() + 1); break;
+    case "week": date.setDate(date.getDate() + 7); break;
+    case "month": date.setMonth(date.getMonth() + 1); break;
+    case "year": date.setFullYear(date.getFullYear() + 1); break;
+  }
+  return date.getTime();
+};
+
 const processHistoricalRows = (
   rows: ParsedDeviceDataRow[],
   availableFields: string[],
@@ -304,6 +349,9 @@ const processHistoricalRows = (
           }
           if (fieldMetric === "ratio" && (current === undefined || current === null)) {
             nextData[field] = 0;
+            nextData[`${field}__missing`] = true;
+          } else if (fieldMetric === "ratio") {
+            nextData[`${field}__missing`] = false;
           }
           return;
         }
@@ -430,6 +478,15 @@ export const useDeviceChartData = ({
     availableFields.forEach((field) => {
       const value = getChartValue(field);
       if (value === undefined || value === null) {
+        if (
+          getChartTypeRef.current?.(field) === "number" &&
+          getChartMetricRef.current?.(field) === "ratio"
+        ) {
+          rowData[field] = null;
+          rowData[`${field}__missing`] = true;
+          hasValue = true;
+          return;
+        }
         if (getChartTypeRef.current?.(field) === "list") {
           rowData[field] = {};
           hasValue = true;
@@ -437,6 +494,12 @@ export const useDeviceChartData = ({
         return;
       }
       rowData[field] = value;
+      if (
+        getChartTypeRef.current?.(field) === "number" &&
+        getChartMetricRef.current?.(field) === "ratio"
+      ) {
+        rowData[`${field}__missing`] = false;
+      }
       hasValue = true;
     });
     if (!hasValue) return;
@@ -568,9 +631,61 @@ export const useDeviceChartData = ({
           getChartCasesRef.current,
           historicalWindow
         );
+        const hasRatioField = availableFields.some(
+          (field) =>
+            getChartTypeRef.current?.(field) === "number" &&
+            getChartMetricRef.current?.(field) === "ratio"
+        );
+        const rowsWithRatioBuckets =
+          hasRatioField && historicalWindow
+            ? (() => {
+                const start = new Date(historicalWindow.start).getTime();
+                const end = new Date(historicalWindow.end).getTime();
+                if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) {
+                  return processedRows;
+                }
+                const step = historicalWindow.granularity;
+                const startBucket = floorToGranularity(start, step);
+                const endBucket = floorToGranularity(end, step);
+                const rowByTs = new Map(processedRows.map((row) => [row.ts, row]));
+                const denseRows: ParsedDeviceDataRow[] = [];
+                for (let ts = startBucket; ts <= endBucket; ) {
+                  const existing = rowByTs.get(ts);
+                  const data = { ...(existing?.data ?? {}) };
+                  availableFields.forEach((field) => {
+                    if (
+                      getChartTypeRef.current?.(field) === "number" &&
+                      getChartMetricRef.current?.(field) === "ratio" &&
+                      (data[field] === null || data[field] === undefined)
+                    ) {
+                      data[field] = 0;
+                      data[`${field}__missing`] = true;
+                    }
+                  });
+                  denseRows.push({ ts, data, seed: existing?.seed });
+                  const nextTs = advanceGranularity(ts, step);
+                  if (nextTs <= ts) break;
+                  ts = nextTs;
+                }
+                return denseRows;
+              })()
+            : processedRows;
+        const chartRows = rowsWithRatioBuckets.map((row) => {
+          const data = { ...row.data };
+          availableFields.forEach((field) => {
+            if (
+              getChartTypeRef.current?.(field) === "number" &&
+              getChartMetricRef.current?.(field) === "ratio" &&
+              (data[field] === null || data[field] === undefined)
+            ) {
+              data[field] = 0;
+            }
+          });
+          return { ...row, data };
+        });
         const latestValues: Record<string, unknown> = {};
-        for (let i = processedRows.length - 1; i >= 0; i -= 1) {
-          const row = processedRows[i];
+        for (let i = chartRows.length - 1; i >= 0; i -= 1) {
+          const row = chartRows[i];
           Object.entries(row.data).forEach(([key, value]) => {
             if (key in latestValues) return;
             const numeric = parseNumericValue(value);
@@ -596,7 +711,7 @@ export const useDeviceChartData = ({
             }
           });
         }
-        setFilteredRawData(processedRows.map(({ ts, data }) => ({ ts, data })));
+        setFilteredRawData(chartRows.map(({ ts, data }) => ({ ts, data })));
         setFilteredLatestValues(latestValues);
       })
       .catch(() => {

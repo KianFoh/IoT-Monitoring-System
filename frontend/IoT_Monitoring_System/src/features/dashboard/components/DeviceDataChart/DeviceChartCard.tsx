@@ -184,6 +184,12 @@ export const DeviceChartCard = forwardRef<HTMLDivElement, DeviceChartCardProps>(
   const valueDecimals = typeof chart.value_decimals === "number" ? chart.value_decimals : undefined;
   const fieldType = getChartType?.(chart.field) ?? null;
   const fieldMetric = getChartMetric?.(chart.field);
+  const isMissingRatioValue =
+    fieldType === "number" &&
+    fieldMetric === "ratio" &&
+    (filterMode === "raw"
+      ? rawValue === null || rawValue === undefined
+      : filteredLatestValues[`${chart.field}__missing`] === true);
   const isLineChart = chart.type === "line" || chart.type === "area";
   const lineFieldType = isLineChart ? fieldType : null;
   const isLineText = lineFieldType === "text";
@@ -593,6 +599,16 @@ export const DeviceChartCard = forwardRef<HTMLDivElement, DeviceChartCardProps>(
     lineListLabels,
     parseNumericValue,
   });
+  if (fieldType === "number" && fieldMetric === "ratio") {
+    lineData.forEach((point, index) => {
+      const rowData = sourceRows[index]?.data;
+      const raw = rowData?.[chart.field];
+      const missing =
+        rowData?.[`${chart.field}__missing`] === true || raw === null || raw === undefined;
+      point[chart.field] = missing ? 0 : point[chart.field];
+      point[`${chart.field}__missing`] = missing ? 1 : 0;
+    });
+  }
   const pieCaseColors = isPieBooleanCount ? booleanCaseColors : caseColors;
   const resolvePieCaseColor = (label: string) => {
     if (!pieCaseColors) return undefined;
@@ -666,7 +682,7 @@ export const DeviceChartCard = forwardRef<HTMLDivElement, DeviceChartCardProps>(
     chart.type === "meter" ? (
       <MeterChart
         key={chartConfigKey}
-        value={numericValue}
+        value={isMissingRatioValue ? null : numericValue}
         unit={unit}
         min={meterMin}
         max={meterMax}
@@ -687,6 +703,7 @@ export const DeviceChartCard = forwardRef<HTMLDivElement, DeviceChartCardProps>(
       <LineChart
         key={`${chartConfigKey}:${zoomResetKey}`}
         data={lineData}
+        missingFields={fieldType === "number" && fieldMetric === "ratio" ? [chart.field] : undefined}
         fields={
           isLineListMulti
             ? lineListLabels

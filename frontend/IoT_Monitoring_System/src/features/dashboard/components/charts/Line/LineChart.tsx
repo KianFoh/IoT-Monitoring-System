@@ -11,6 +11,7 @@ export type LineChartPoint = {
 type LineChartProps = {
   data: LineChartPoint[];
   fields: string[];
+  missingFields?: string[];
   unit?: string;
   min?: number;
   max?: number;
@@ -120,6 +121,7 @@ const formatTimeByGranularity = (
 export function LineChart({
   data,
   fields,
+  missingFields = [],
   unit,
   min,
   max,
@@ -161,12 +163,13 @@ export function LineChart({
     return sortedData.filter((point) =>
       fields.some((field) => {
         const rawValue = point[field];
+        if (missingFields.includes(field) && point[`${field}__missing`] === 1) return true;
         if (rawValue === null || rawValue === undefined) return false;
         const numeric = typeof rawValue === "number" ? rawValue : Number(rawValue);
         return Number.isFinite(numeric);
       })
     );
-  }, [sortedData, fields]);
+  }, [sortedData, fields, missingFields]);
   const hasData = plotData.length > 0 && fields.length > 0;
   const [hoveredAxisTime, setHoveredAxisTime] = useState<number | null>(null);
   const lastPointerMoveRef = useRef(0);
@@ -434,8 +437,9 @@ export function LineChart({
         const color = colorFromMap || fallbackColor;
         const seriesData = plotData.map((point) => {
           const rawValue = point[field];
+          const missing = missingFields.includes(field) && point[`${field}__missing`] === 1;
           if (rawValue === null || rawValue === undefined) {
-            return [point.ts, null];
+            return missing ? [point.ts, 0] : [point.ts, null];
           }
           const numeric = typeof rawValue === "number" ? rawValue : Number(rawValue);
           if (!Number.isFinite(numeric)) return [point.ts, null];
@@ -478,6 +482,7 @@ export function LineChart({
     [
       plotData,
       visibleFields,
+      missingFields,
       metaByField,
       hasCases,
       variant,
@@ -836,6 +841,21 @@ export function LineChart({
             const label = meta?.label ?? item.seriesName ?? seriesId;
             const unitValue = meta?.unit ?? "";
             const value = Array.isArray(item.value) ? item.value[1] : item.value;
+            const itemTime = Array.isArray(item.value) ? Number(item.value[0]) : timeValue;
+            const dataIndex = Number.isFinite(itemTime)
+              ? plotData.findIndex((point) => point.ts === itemTime)
+              : -1;
+            if (
+              missingFields.includes(seriesId) &&
+              dataIndex >= 0 &&
+              plotData[dataIndex]?.[`${seriesId}__missing`] === 1
+            ) {
+              const labelColor = typeof item.color === "string" ? item.color : "";
+              const labelHtml = labelColor
+                ? `<span style=\"color:${labelColor}\">${label}</span>`
+                : label;
+              return `${labelHtml}: No data`;
+            }
             if (value === null || value === undefined || value === "") {
               return `${label}: --`;
             }
@@ -907,6 +927,7 @@ export function LineChart({
       listCaseLabels,
       caseColorMap,
       fieldMeta,
+      missingFields,
       totalLabel,
       totalLabelColor,
     ]
