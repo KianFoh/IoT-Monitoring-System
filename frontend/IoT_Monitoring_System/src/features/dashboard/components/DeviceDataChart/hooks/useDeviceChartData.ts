@@ -647,7 +647,16 @@ export const useDeviceChartData = ({
                 const step = historicalWindow.granularity;
                 const startBucket = floorToGranularity(start, step);
                 const endBucket = floorToGranularity(end, step);
-                const rowByTs = new Map(processedRows.map((row) => [row.ts, row]));
+                const rowByTs = new Map<number, ParsedDeviceDataRow>();
+                processedRows.forEach((row) => {
+                  const bucketTs = floorToGranularity(row.ts, step);
+                  const existing = rowByTs.get(bucketTs);
+                  rowByTs.set(bucketTs, {
+                    ts: bucketTs,
+                    data: { ...(existing?.data ?? {}), ...row.data },
+                    seed: row.seed ? { ...(existing?.seed ?? {}), ...row.seed } : existing?.seed,
+                  });
+                });
                 const denseRows: ParsedDeviceDataRow[] = [];
                 for (let ts = startBucket; ts <= endBucket; ) {
                   const existing = rowByTs.get(ts);
