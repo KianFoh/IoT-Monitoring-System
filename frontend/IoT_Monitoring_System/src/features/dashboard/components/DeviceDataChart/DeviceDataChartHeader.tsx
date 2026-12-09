@@ -1,4 +1,4 @@
-import { FaFilter, FaPlus } from "react-icons/fa";
+import { FaDownload, FaFilter, FaPlus } from "react-icons/fa";
 import { Button } from "@/components/Button/Button";
 import DropdownSelect from "../DropdownSelect/DropdownSelect";
 import styles from "./DeviceDataChart.module.css";
@@ -13,6 +13,7 @@ type DeviceDataChartHeaderProps<T extends string> = {
   options: DisplayOption<T>[];
   onDisplayChange: (value: T) => void;
   onOpenFilter: () => void;
+  onOpenExport: () => void;
   onOpenAdd: () => void;
   onOpenOutput: () => void;
   onOpenSection: () => void;
@@ -31,6 +32,7 @@ export function DeviceDataChartHeader<T extends string>({
   options,
   onDisplayChange,
   onOpenFilter,
+  onOpenExport,
   onOpenAdd,
   onOpenOutput,
   onOpenSection,
@@ -56,6 +58,16 @@ export function DeviceDataChartHeader<T extends string>({
               aria-label="Open filters"
             >
               <FaFilter />
+            </button>
+            <button
+              type="button"
+              className={styles["device-data-panel-filter-button"]}
+              onClick={onOpenExport}
+              disabled={disabled || saving}
+              aria-label="Export device data"
+              title="Export device data"
+            >
+              <FaDownload />
             </button>
             <Button
               onClick={onOpenSection}
@@ -108,6 +120,16 @@ export function DeviceDataChartHeader<T extends string>({
               aria-label="Open filters"
             >
               <FaFilter />
+            </button>
+            <button
+              type="button"
+              className={styles["device-data-panel-filter-button"]}
+              onClick={onOpenExport}
+              disabled={disabled}
+              aria-label="Export device data"
+              title="Export device data"
+            >
+              <FaDownload />
             </button>
             <DropdownSelect
               id="device-dashboard-display"

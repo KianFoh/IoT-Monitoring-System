@@ -12,6 +12,7 @@ import styles from "./DeviceDataChart.module.css";
 import formStyles from "../DashboardForm/DashboardForm.module.css";
 import { DeviceDataChartHeader } from "./DeviceDataChartHeader";
 import { DeviceDataChartModals } from "./DeviceDataChartModals";
+import { DeviceDataExportModal } from "./DeviceDataExportModal";
 import { DeviceChartCard } from "./DeviceChartCard";
 import { useDeviceChartData } from "./hooks/useDeviceChartData";
 import { useChartLayout } from "./hooks/useChartLayout";
@@ -146,6 +147,7 @@ export function DeviceDataChart<T extends string>({
   const [localRangeRefreshMs, setLocalRangeRefreshMs] = useState<number>(5000);
   const [chartViewToken, setChartViewToken] = useState(0);
   const [activeDetailChartId, setActiveDetailChartId] = useState<string | null>(null);
+  const [isExportOpen, setIsExportOpen] = useState(false);
   const [observedWidth, setObservedWidth] = useState<number | null>(null);
   const [frozenValues, setFrozenValues] = useState<Record<string, unknown> | null>(null);
   const wasEditingRef = useRef(false);
@@ -1127,6 +1129,7 @@ export function DeviceDataChart<T extends string>({
         options={options}
         onDisplayChange={onDisplayChange}
         onOpenFilter={handleOpenFilter}
+        onOpenExport={() => setIsExportOpen(true)}
         onOpenAdd={handleOpenAdd}
         onOpenOutput={handleOpenAddOutput}
         onOpenSection={openAddSection}
@@ -1198,6 +1201,15 @@ export function DeviceDataChart<T extends string>({
         editModal={editModalProps}
         filterModal={filterModalProps}
         detailModal={detailModalProps}
+      />
+      <DeviceDataExportModal
+        isOpen={isExportOpen}
+        disabled={disabled}
+        deviceUid={deviceUid}
+        fields={availableFields}
+        getFieldLabel={getChartLabel}
+        initialGranularity={effectiveTimeGranularity}
+        onClose={() => setIsExportOpen(false)}
       />
     </div>
   );

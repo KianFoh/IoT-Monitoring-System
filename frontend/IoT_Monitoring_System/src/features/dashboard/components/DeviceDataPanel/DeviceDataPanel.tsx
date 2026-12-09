@@ -17,6 +17,7 @@ import { Modal } from "@/components/Modal/Modal";
 import DropdownSelect from "../DropdownSelect/DropdownSelect";
 import { DeviceDataPanelHeader } from "./DeviceDataPanelHeader";
 import { DeviceDataPanelModals } from "./DeviceDataPanelModals";
+import { DeviceDataExportModal } from "../DeviceDataChart/DeviceDataExportModal";
 import {
   GRID_COLS,
   GRID_COMPACTOR,
@@ -259,6 +260,7 @@ export function DeviceDataPanel<T extends string>({
   const [isLayoutEditing, setIsLayoutEditing] = useState(false);
   const [activeSectionMenu, setActiveSectionMenu] = useState<string | null>(null);
   const [isFilterOpen, setIsFilterOpen] = useState(false);
+  const [isExportOpen, setIsExportOpen] = useState(false);
   const sectionModal = useSectionModalState();
   const [draftAssignments, setDraftAssignments] = useState<Record<string, string | null>>({});
   // Guard against layout updates triggered by props or effects vs user interactions.
@@ -914,6 +916,7 @@ export function DeviceDataPanel<T extends string>({
         options={options}
         onDisplayChange={onDisplayChange}
         onOpenFilter={() => setIsFilterOpen(true)}
+        onOpenExport={() => setIsExportOpen(true)}
         onOpenSection={openAddSection}
         onAddField={onAddField}
         onEnterEdit={handleEnterLayoutEdit}
@@ -1082,6 +1085,15 @@ export function DeviceDataPanel<T extends string>({
         listCaseColors={listCaseColors}
         getFieldLabel={getFieldLabel}
         onCloseList={() => setActiveListField(null)}
+      />
+      <DeviceDataExportModal
+        isOpen={isExportOpen}
+        disabled={disabled}
+        deviceUid={deviceUid}
+        fields={panelFields}
+        getFieldLabel={getFieldLabel}
+        initialGranularity={timeGranularity}
+        onClose={() => setIsExportOpen(false)}
       />
     </div>
   );

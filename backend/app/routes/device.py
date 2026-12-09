@@ -1,8 +1,12 @@
 import json
 import logging
 import time
+import csv
+import io
+from itertools import chain
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, status, Query, Request
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from threading import Lock
 from typing import Dict, List, Optional, Tuple
@@ -766,3 +770,272 @@ def fetch_device_data(
         timings,
     )
     return response
+
+
+@router.get("/data/{device_uid}/export")
+def export_device_data(
+    device_uid: str,
+    start: datetime = Query(..., description="ISO 8601 start datetime"),
+    end: datetime = Query(..., description="ISO 8601 end datetime"),
+    granularity: str = Query(..., description="raw, sec, minute, hour, day, week, month, or year"),
+    fields: List[str] = Query(..., min_length=1, description="Selected panel field keys"),
+    tz_offset: Optional[int] = Query(
+        0,
+        description="Timezone offset in minutes (JS Date.getTimezoneOffset)",
+    ),
+    current_user: UserModel = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Stream a bounded CSV export containing only selected device data fields."""
+    require_role(current_user, [UserRole.superuser, UserRole.user])
+
+    device = device_crud.get_device_by_uid(db, device_uid)
+    if not device:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device not found")
+    if current_user.role == UserRole.user and not _user_can_access_department(
+        db, current_user, device.department_id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have access to this device's data",
+        )
+
+    start_utc = _normalize_datetime(start)
+    end_utc = _normalize_datetime(end)
+    if start_utc is None or end_utc is None or start_utc > end_utc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="start must be before or equal to end",
+        )
+
+    selected_granularity = granularity.strip().lower()
+    if selected_granularity == "second":
+        selected_granularity = "sec"
+    allowed_granularities = {"raw", "sec", "minute", "hour", "day", "week", "month", "year"}
+    if selected_granularity not in allowed_granularities:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid granularity. Use raw, sec, minute, hour, day, week, month, or year.",
+        )
+
+    max_range_by_granularity = {
+        "raw": timedelta(days=1),
+        "sec": timedelta(days=1),
+        "minute": timedelta(days=31),
+        "hour": timedelta(days=3653),
+        "day": timedelta(days=3653),
+        "week": timedelta(days=3653),
+        "month": timedelta(days=3653),
+        "year": timedelta(days=3653),
+    }
+    if end_utc - start_utc > max_range_by_granularity[selected_granularity]:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"The selected range is too large for {selected_granularity} granularity.",
+        )
+
+    panel_fields, all_field_types, all_field_metrics = _get_cached_panel_fields_and_types(
+        device_uid, device.dashboard_config
+    )
+    available_fields = set(panel_fields)
+    selected_fields = list(dict.fromkeys(field.strip() for field in fields if field.strip()))
+    if not selected_fields:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Select at least one data field to export.",
+        )
+    unknown_fields = [field for field in selected_fields if field not in available_fields]
+    if unknown_fields:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unknown data field(s): {', '.join(unknown_fields)}",
+        )
+
+    field_types = {field: all_field_types[field] for field in selected_fields}
+    field_metrics = {field: all_field_metrics[field] for field in selected_fields}
+    tz_offset_minutes = int(tz_offset or 0)
+
+    if selected_granularity == "raw":
+        rows = device_data_crud.iter_raw_by_uid(
+            device_uid, start_utc, end_utc, selected_fields
+        )
+    elif selected_granularity == "sec":
+        rows = device_data_crud.iter_aggregated_by_uid(
+            device_uid,
+            start=start_utc,
+            end=end_utc,
+            granularity="sec",
+            field_types=field_types,
+            field_metrics=field_metrics,
+            tz_offset_minutes=tz_offset_minutes,
+            sort_direction=1,
+        )
+    elif selected_granularity == "minute":
+        minute_rollup_ts = _normalize_datetime(device_data_crud.get_rollup_min_ts(device_uid))
+        if minute_rollup_ts and start_utc < minute_rollup_ts < end_utc:
+            raw_rows = device_data_crud.iter_aggregated_by_uid(
+                device_uid,
+                start=start_utc,
+                end=minute_rollup_ts - timedelta(microseconds=1),
+                granularity="minute",
+                field_types=field_types,
+                field_metrics=field_metrics,
+                tz_offset_minutes=tz_offset_minutes,
+                sort_direction=1,
+            )
+            rollup_rows = device_data_crud.get_rollup_min_by_uid(
+                device_uid,
+                start=minute_rollup_ts,
+                end=end_utc,
+                field_types=field_types,
+                field_metrics=field_metrics,
+                tz_offset_minutes=tz_offset_minutes,
+            )
+            rows = chain(raw_rows, sorted(rollup_rows, key=lambda row: _normalize_datetime(row.get("ts"))))
+        elif minute_rollup_ts and start_utc >= minute_rollup_ts:
+            rows = device_data_crud.get_rollup_min_by_uid(
+                device_uid,
+                start=start_utc,
+                end=end_utc,
+                field_types=field_types,
+                field_metrics=field_metrics,
+                tz_offset_minutes=tz_offset_minutes,
+            )
+            rows.sort(key=lambda row: _normalize_datetime(row.get("ts")))
+            if not rows:
+                rows = device_data_crud.iter_aggregated_by_uid(
+                    device_uid,
+                    start=start_utc,
+                    end=end_utc,
+                    granularity="minute",
+                    field_types=field_types,
+                    field_metrics=field_metrics,
+                    tz_offset_minutes=tz_offset_minutes,
+                    sort_direction=1,
+                )
+        else:
+            rows = device_data_crud.iter_aggregated_by_uid(
+                device_uid,
+                start=start_utc,
+                end=end_utc,
+                granularity="minute",
+                field_types=field_types,
+                field_metrics=field_metrics,
+                tz_offset_minutes=tz_offset_minutes,
+                sort_direction=1,
+            )
+    else:
+        hour_rollup_ts = _normalize_datetime(device_data_crud.get_rollup_hour_ts(device_uid))
+        use_hour_rollup_fast_path = (
+            selected_granularity == "hour" and tz_offset_minutes % 60 == 0
+        )
+
+        def read_hour_rollups(range_start: datetime, range_end: datetime):
+            if use_hour_rollup_fast_path:
+                values = device_data_crud.get_rollup_hour_by_uid(
+                    device_uid,
+                    start=range_start,
+                    end=range_end,
+                    field_types=field_types,
+                    field_metrics=field_metrics,
+                    tz_offset_minutes=tz_offset_minutes,
+                )
+            else:
+                values = device_data_crud.get_rollup_aggregated_by_uid(
+                    device_uid,
+                    start=range_start,
+                    end=range_end,
+                    granularity=selected_granularity,
+                    field_types=field_types,
+                    field_metrics=field_metrics,
+                    tz_offset_minutes=tz_offset_minutes,
+                )
+            return sorted(values, key=lambda row: _normalize_datetime(row.get("ts")))
+
+        if hour_rollup_ts and start_utc < hour_rollup_ts < end_utc:
+            raw_rows = device_data_crud.iter_aggregated_by_uid(
+                device_uid,
+                start=start_utc,
+                end=hour_rollup_ts - timedelta(microseconds=1),
+                granularity=selected_granularity,
+                field_types=field_types,
+                field_metrics=field_metrics,
+                tz_offset_minutes=tz_offset_minutes,
+                sort_direction=1,
+            )
+            rows = chain(raw_rows, read_hour_rollups(hour_rollup_ts, end_utc))
+        elif hour_rollup_ts and start_utc >= hour_rollup_ts:
+            rows = read_hour_rollups(start_utc, end_utc)
+            if not rows:
+                rows = device_data_crud.iter_aggregated_by_uid(
+                    device_uid,
+                    start=start_utc,
+                    end=end_utc,
+                    granularity=selected_granularity,
+                    field_types=field_types,
+                    field_metrics=field_metrics,
+                    tz_offset_minutes=tz_offset_minutes,
+                    sort_direction=1,
+                )
+        else:
+            rows = device_data_crud.iter_aggregated_by_uid(
+                device_uid,
+                start=start_utc,
+                end=end_utc,
+                granularity=selected_granularity,
+                field_types=field_types,
+                field_metrics=field_metrics,
+                tz_offset_minutes=tz_offset_minutes,
+                sort_direction=1,
+            )
+
+    def csv_value(value):
+        if value is None:
+            return ""
+        if isinstance(value, datetime):
+            utc_value = _normalize_datetime(value)
+            local_value = utc_value + timedelta(minutes=-tz_offset_minutes)
+            timestamp_format = {
+                "raw": "%Y-%m-%d %I:%M:%S %p",
+                "sec": "%Y-%m-%d %I:%M:%S %p",
+                "minute": "%Y-%m-%d %I:%M %p",
+                "hour": "%Y-%m-%d %I %p",
+                "day": "%Y-%m-%d",
+                "week": "%Y-%m-%d",
+                "month": "%Y-%m",
+                "year": "%Y",
+            }[selected_granularity]
+            return local_value.strftime(timestamp_format)
+        elif isinstance(value, bool):
+            return "true" if value else "false"
+        elif isinstance(value, (int, float)):
+            return value
+        elif isinstance(value, (dict, list, tuple)):
+            text = json.dumps(value, ensure_ascii=False, default=str)
+        else:
+            text = str(value)
+        if text.startswith(("=", "+", "-", "@", "\t", "\r")):
+            return f"'{text}"
+        return text
+
+    def generate_csv():
+        buffer = io.StringIO(newline="")
+        writer = csv.writer(buffer)
+        writer.writerow(["Date time", *selected_fields])
+        yield buffer.getvalue()
+        for row in rows:
+            buffer.seek(0)
+            buffer.truncate(0)
+            data = row.get("data") if isinstance(row.get("data"), dict) else {}
+            writer.writerow(
+                [csv_value(row.get("ts")), *(csv_value(data.get(field)) for field in selected_fields)]
+            )
+            yield buffer.getvalue()
+
+    safe_uid = "".join(character for character in device_uid if character.isalnum() or character in "-_ ").strip().replace(" ", "_")
+    filename = f"device_{safe_uid}_{selected_granularity}_{start_utc:%Y%m%dT%H%M%SZ}_{end_utc:%Y%m%dT%H%M%SZ}.csv"
+    return StreamingResponse(
+        generate_csv(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

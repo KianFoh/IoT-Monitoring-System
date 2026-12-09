@@ -1,0 +1,122 @@
+.device-export-modal {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+}
+
+.device-export-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--spacing-sm);
+}
+
+.device-export-time-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacing-md);
+}
+
+.device-export-fields-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+}
+
+.device-export-fields-header > div {
+  display: flex;
+  gap: var(--spacing-sm);
+}
+
+.device-export-fields-header button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-primary-500);
+  font: inherit;
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.device-export-fields-header button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.device-export-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacing-xs) var(--spacing-md);
+  max-height: 220px;
+  overflow-y: auto;
+  padding: var(--spacing-sm);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+}
+
+.device-export-field {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+}
+
+.device-export-field span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.device-export-field input {
+  accent-color: var(--color-primary-500);
+}
+
+.device-export-empty,
+.device-export-hint {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--font-size-xs);
+}
+
+.device-export-progress {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+}
+
+.device-export-progress-track {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--border-light);
+}
+
+.device-export-progress-bar {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--color-primary-500);
+  transition: width 120ms ease;
+}
+
+.device-export-progress-indeterminate {
+  width: 35%;
+  animation: device-export-progress-slide 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes device-export-progress-slide {
+  from { transform: translateX(0); }
+  to { transform: translateX(185%); }
+}
+
+@media (max-width: 600px) {
+  .device-export-time-row,
+  .device-export-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

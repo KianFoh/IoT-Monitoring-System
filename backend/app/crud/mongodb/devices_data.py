@@ -296,7 +296,27 @@ def get_latest_by_uid(uid: str):
     return devices_latest_collection.find_one({"device_id": uid})
 
 
-def get_aggregated_by_uid(
+def iter_raw_by_uid(
+    uid: str,
+    start: datetime,
+    end: datetime,
+    fields: Sequence[str],
+    batch_size: int = 1000,
+):
+    """Iterate raw device records with only the selected data fields projected."""
+    projection = {"_id": 0, "ts": 1}
+    projection.update({f"data.{field}": 1 for field in fields})
+    return (
+        devices_data_collection.find(
+            {"device_id": uid, "ts": {"$gte": start, "$lte": end}},
+            projection,
+        )
+        .sort("ts", 1)
+        .batch_size(batch_size)
+    )
+
+
+def iter_aggregated_by_uid(
     uid: str,
     start: Optional[datetime],
     end: Optional[datetime],
@@ -304,9 +324,10 @@ def get_aggregated_by_uid(
     field_types: Dict[str, str],
     field_metrics: Optional[Dict[str, str]] = None,
     tz_offset_minutes: int = 0,
-) -> List[Dict[str, Any]]:
+    sort_direction: int = -1,
+):
     if not field_types:
-        return []
+        return iter(())
     timezone = _timezone_from_offset(tz_offset_minutes)
     bucket_expr = _build_bucket_expression(granularity, timezone)
     bucket_id_expr = _build_bucket_id_expression(granularity, timezone)
@@ -745,9 +766,31 @@ def get_aggregated_by_uid(
             }
         }
     )
-    pipeline.append({"$sort": {"ts": -1}})
+    pipeline.append({"$sort": {"ts": sort_direction}})
 
-    return list(devices_data_collection.aggregate(pipeline))
+    return devices_data_collection.aggregate(pipeline, allowDiskUse=True)
+
+
+def get_aggregated_by_uid(
+    uid: str,
+    start: Optional[datetime],
+    end: Optional[datetime],
+    granularity: str,
+    field_types: Dict[str, str],
+    field_metrics: Optional[Dict[str, str]] = None,
+    tz_offset_minutes: int = 0,
+) -> List[Dict[str, Any]]:
+    return list(
+        iter_aggregated_by_uid(
+            uid,
+            start,
+            end,
+            granularity,
+            field_types,
+            field_metrics,
+            tz_offset_minutes,
+        )
+    )
 
 
 def get_rollup_aggregated_by_uid(

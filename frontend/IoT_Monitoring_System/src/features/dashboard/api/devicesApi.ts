@@ -88,6 +88,30 @@ export const devicesApi = {
     return api.get<Array<Record<string, unknown>>>(`${BASE_PATH}/data/${deviceUid}`, { params });
   },
 
+  async exportData(
+    deviceUid: string,
+    params: {
+      start: string;
+      end: string;
+      granularity: string;
+      fields: string[];
+      tz_offset: number;
+    },
+    onDownloadProgress?: (event: { loaded: number; total?: number }) => void
+  ) {
+    const query = new URLSearchParams({
+      start: params.start,
+      end: params.end,
+      granularity: params.granularity,
+      tz_offset: String(params.tz_offset),
+    });
+    params.fields.forEach((field) => query.append("fields", field));
+    return api.get<Blob>(
+      `${BASE_PATH}/data/${encodeURIComponent(deviceUid)}/export?${query.toString()}`,
+      { responseType: "blob", onDownloadProgress }
+    );
+  },
+
   async remove(deviceId: number) {
     return api.delete<void>(`${BASE_PATH}/${deviceId}`);
   },
