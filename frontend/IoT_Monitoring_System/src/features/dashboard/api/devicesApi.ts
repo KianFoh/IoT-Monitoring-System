@@ -108,7 +108,7 @@ export const devicesApi = {
     params.fields.forEach((field) => query.append("fields", field));
     return api.get<Blob>(
       `${BASE_PATH}/data/${encodeURIComponent(deviceUid)}/export?${query.toString()}`,
-      { responseType: "blob", onDownloadProgress }
+      { responseType: "blob", onDownloadProgress , timeout: 60000}
     );
   },
 
